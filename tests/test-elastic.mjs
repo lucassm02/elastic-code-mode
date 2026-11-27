@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
+import {mkdtempSync, rmSync, rmdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
@@ -9,7 +12,9 @@ const mock = http.createServer(async (req,res) => {
   let input = '';
   for await (const part of req) input += part;
   const body = input ? JSON.parse(input) : {};
-  calls.push({path:req.url,body,method:req.method,auth:req.headers.authorization});
+  calls.push({path:req.url,body,method:req.method,auth:req.headers.authorization,xsrf:req.headers['kbn-xsrf']});
+  if (req.url.includes('/s/denied/')) { res.writeHead(403); res.end('{}'); return; }
+  if (req.url.endsWith('/_enable') || req.url.endsWith('/_disable')) { res.writeHead(204); res.end(); return; }
   let result = {ok:true};
   if (req.url.includes('/_pit?')) result = {id:'p1'};
   if (req.url.startsWith('/_search?')) {
@@ -40,7 +45,9 @@ mock.listen(0,'127.0.0.1');
 await once(mock,'listening');
 const url = 'http://127.0.0.1:' + mock.address().port;
 const serverPath = fileURLToPath(new URL('../server.mjs', import.meta.url));
-const server = spawn(process.execPath,[serverPath],{env:{...process.env,ELASTICSEARCH_URL:url,KIBANA_URL:url,ELASTICSEARCH_API_KEY:'mock-es',KIBANA_API_KEY:'mock-kb'}});
+const testHome=mkdtempSync(join(tmpdir(),'elastic-time-test-'));
+const env={...process.env,HOME:testHome,USERPROFILE:testHome,ELASTICSEARCH_URL:url,KIBANA_URL:url,ELASTICSEARCH_API_KEY:'mock-es',KIBANA_API_KEY:'mock-kb',KIBANA_SPACE:'team',KIBANA_WRITE_ACCESS:'all',DISPLAY_TIME_ZONE:'UTC'};
+const server = spawn(process.execPath,[serverPath],{env});
 const lines = createInterface({input:server.stdout})[Symbol.asyncIterator]();
 let id = 0;
 async function rpc(method,params) {
@@ -56,7 +63,55 @@ async function call(name,args) {
 }
 try {
   assert.equal((await rpc('initialize',{protocolVersion:'2025-06-18'})).protocolVersion,'2025-06-18');
-  assert.equal((await rpc('tools/list')).tools.length,10);
+  const listed=(await rpc('tools/list')).tools;
+  assert.equal(listed.length,13);
+  assert.equal(listed.find(t=>t.name==='manageRule').annotations.readOnlyHint,false);
+  const utc=await rpc('tools/call',{name:'investigate',arguments:{mode:'waterfall',traceId:'mcp'}});
+  assert.match(utc.content[1].text,/time zone: UTC/);
+  await call('setTimeZone',{timeZone:'BRT'});
+  const local=await call('investigate',{mode:'waterfall',traceId:'mcp'});
+  assert.equal(local.result.timeline[0].at,'2026-11-26T09:00:00-03:00');
+  assert.equal((await call('investigate',{mode:'waterfall',traceId:'mcp',timeZone:'UTC'})).result.timeline[0].at,'2026-11-26T12:00:00Z');
+  await call('setTimeZone',{timeZone:'BRT',scope:'profile'});
+  const moduleURL=new URL('../time-display.mjs',import.meta.url).href;
+  const restarted=spawnSync(process.execPath,['--input-type=module','-e','import {resolveZone} from '+JSON.stringify(moduleURL)+'; console.log(resolveZone())'],{env,encoding:'utf8'});
+  assert.equal(restarted.status,0,restarted.stderr);
+  assert.equal(restarted.stdout.trim(),'America/Sao_Paulo');
+  const dashboard=await call('manageDashboard',{operation:'create',id:'sales',attributes:{title:'Sales'},libraryPanels:[{type:'lens',id:'volume'}]});
+  assert.equal(dashboard.space,'team');
+  assert.equal(calls.at(-1).path,'/s/team/api/saved_objects/dashboard/sales');
+  const {references,attributes}=calls.at(-1).body;
+  assert.equal(JSON.parse(attributes.panelsJSON)[0].panelRefName,references[0].name);
+  assert.equal(references[0].id,'volume');
+  await call('manageDashboard',{operation:'update',space:'default',id:'sales',version:'v1',attributes:{description:'Updated'}});
+  assert.equal(calls.at(-1).path,'/api/saved_objects/dashboard/sales');
+  assert.deepEqual(calls.at(-1).body,{attributes:{description:'Updated'},version:'v1'});
+  const ruleBody={name:'Latency',rule_type_id:'.index-threshold',consumer:'alerts',params:{},schedule:{interval:'1m'},actions:[]};
+  await call('manageRule',{operation:'create',space:'ops',id:'latency',body:ruleBody});
+  assert.equal(calls.at(-1).path,'/s/ops/api/alerting/rule/latency');
+  assert.ok(calls.at(-1).xsrf);
+  assert.deepEqual(calls.at(-1).body,ruleBody);
+  await call('manageRule',{operation:'update',id:'latency',body:{name:'Updated'}});
+  assert.equal(calls.at(-1).method,'PUT');
+  for (const operation of ['enable','disable']) {
+    const state=await call('manageRule',{operation,id:'latency'});
+    assert.equal(state.enabled,operation==='enable');
+  }
+  const denied=await rpc('tools/call',{name:'manageRule',arguments:{operation:'enable',id:'latency',space:'denied'}});
+  assert.equal(denied.isError,true);
+  assert.match(denied.content[0].text,/403/);
+  const {manageRule,manageDashboard}=await import('../kibana-authoring.mjs');
+  const {displayResult}=await import('../time-display.mjs');
+  const timestamp='2026-11-27T01:02:03.123456789Z';
+  const rendered=displayResult({at:timestamp,cursor:{after:[timestamp]}},'America/Sao_Paulo');
+  assert.equal(rendered.at,'2026-11-26T22:02:03.123456789-03:00');
+  assert.equal(rendered.cursor.after[0],timestamp);
+  process.env.KIBANA_WRITE_ACCESS='read';
+  await assert.rejects(manageRule({operation:'enable',id:'latency'}),/KIBANA_WRITE_ACCESS/);
+  process.env.KIBANA_WRITE_ACCESS='rules';
+  await assert.rejects(manageDashboard({operation:'create',attributes:{title:'test'}}),/KIBANA_WRITE_ACCESS/);
+  process.env.KIBANA_WRITE_ACCESS='dashboards';
+  await assert.rejects(manageRule({operation:'enable',id:'latency'}),/KIBANA_WRITE_ACCESS/);
   assert.equal((await call('investigate',{mode:'waterfall',traceId:'mcp'})).result.timeline[0].ownMs,80);
   assert.equal((await call('getDependencies',{destination:'Provider'})).result.edges[0].from,'Gateway');
   assert.equal((await call('analyzeDependencyImpact',{destination:'Provider'})).result.exposedEntries,1);
@@ -101,4 +156,6 @@ try {
 } finally {
   server.stdin.end();
   mock.close();
+  rmSync(join(testHome,'.elastic-code-mode-timezone.json'),{force:true});
+  rmdirSync(testHome);
 }

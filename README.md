@@ -1,6 +1,6 @@
 # Elastic Code Mode
 
-Investigate Elasticsearch and Kibana logs, traces, latency regressions, and service dependencies from Codex, Claude Code, or a local JavaScript script. Both MCP clients expose the same ten tools. For direct access in Node.js, import `elastic.mjs` to read documents or `investigate.mjs` to analyze them. Each service enforces the permissions of the identity you configure.
+Investigate logs, traces, latency regressions, and dependencies, and create alert rules and dashboards in Kibana. Codex and Claude Code expose the same 13 MCP tools. For direct access in Node.js, import `elastic.mjs` for reads, `investigate.mjs` for analysis, or `kibana-authoring.mjs` for authoring. Each service enforces the permissions of the configured identity.
 
 ## Getting started
 
@@ -43,6 +43,26 @@ Save the file as UTF-8 JSON and restart the client after changing it. Use the `e
 The file stores credentials in plain text. Restrict access to your user account. You can also set the properties as environment variables for the MCP process or point `ELASTIC_CODE_MODE_CONFIG` at another file. For basic authentication, replace the relevant API key with `ELASTICSEARCH_USER` and `ELASTICSEARCH_PASSWORD` or `KIBANA_USER` and `KIBANA_PASSWORD`. For a private certificate authority, set `NODE_EXTRA_CA_CERTS` in the Node.js environment before startup.
 
 Grant `read` and `view_index_metadata` on the indices you want to inspect. Cluster inspection and CAT indices may require `monitor` privileges on the cluster and indices. Kibana access depends on the space and resource privileges. Set `APM_INDICES` to include your deployment’s data streams and aliases, including application logs correlated by `trace.id`.
+
+## Space, write access, and display time zone
+
+Add the following properties to your existing configuration file or set them as environment variables. Restart the MCP client after changing the file.
+
+```json
+{
+  "KIBANA_SPACE": "default",
+  "KIBANA_WRITE_ACCESS": "all",
+  "DISPLAY_TIME_ZONE": "UTC"
+}
+```
+
+| Setting | Behavior |
+| --- | --- |
+| `KIBANA_SPACE` | Default space for Kibana resources. Supply `space` on an individual read or write to override it, including `"default"` when your configured space is different. Use `kibana` with `resource: "spaces"` to list accessible spaces. Elasticsearch searches use index privileges independently of Kibana spaces. |
+| `KIBANA_WRITE_ACCESS` | `read` (default), `rules`, `dashboards`, or `all` (both authoring tools). The named setting only activates operations in this client. Kibana must separately authorize the identity in the target space. |
+| `DISPLAY_TIME_ZONE` | Persistent MCP display preference. Defaults to `UTC`. Use `BRT` or `America/Sao_Paulo` for Brasília time, or supply another IANA zone. |
+
+Ask **“Show timestamps in BRT for this session”** or **“Save BRT as my default time zone across sessions.”** The second request uses `setTimeZone` with `scope: "profile"` and stores the preference in `.elastic-code-mode-timezone.json` in the current user's home directory. Use the same command with UTC to switch back. For a single response pass `timeZone: "BRT"`. Precedence is per-call override, session preference, saved user preference, configuration, then UTC. Each successful tool response includes its display zone. For example, `2026-11-27T01:48:54.216Z` displays as `2026-11-26T22:48:54.216-03:00` in São Paulo. Query bounds, sort keys, cursors, rule parameters and editable saved object attributes retain their original values. Raw JavaScript client calls return source values. Use `displayResult(value, resolveZone("BRT"))` from `time-display.mjs` for a localized JavaScript presentation.
 
 ## Register with Codex
 
@@ -122,11 +142,14 @@ Defaults are the ten slowest spans and up to 100 sequence rows. Set `limit: 0` f
 
 | Tool | Purpose and arguments |
 | --- | --- |
+| `setTimeZone` | Set `timeZone` for this session or save it across restarts with `scope: "profile"`. |
+| `manageRule` | Create, update, enable, or disable an alert rule in the selected space. |
+| `manageDashboard` | Create a dashboard with library or inline panels, or update its saved object attributes using the current version. |
 | `investigate` | Run one of the 23 investigation modes below. Returns the executed query, coverage, and results. |
 | `getDependencies` | Find callers, destinations, and paths, with examples of outgoing calls and receiving transactions. |
 | `analyzeDependencyImpact` | Compare dependency edges across periods and relate downstream failures to entry transaction outcomes. |
 | `inspect` | Choose `health`, `indices`, `resolve`, `mappings`, `settings`, or `cluster_settings` as the `resource`. Use `index` to narrow index operations. |
-| `kibana` | Choose `status`, `spaces`, `data_views`, or `data_view`. Pass `id` for one data view and `space` to override the configured space. |
+| `kibana` | Choose `status`, `spaces`, `data_views`, `data_view`, `rules`, `rule`, `rule_types`, `connectors`, `dashboards`, `dashboard`, or `library`. Pass `id` for one resource and `space` to override the default. For rules, dashboard lists and library items, use `page` and `perPage` (default 20, maximum 100). |
 | `logs` | Filter by `index`, `since`, `until`, `service`, `text`, and `size`. |
 | `search` | Pass an `index` and a Query DSL `body`. Select fields with `_source` and summarize results with `aggs`. |
 | `analyzeTrace` | Supply `id` and optionally `kind`, `index`, `fields`, `top`, `limit`, and `offset`. |
@@ -134,6 +157,52 @@ Defaults are the ten slowest spans and up to 100 sequence rows. Set `limit: 0` f
 | `closeCursor` | Pass the cursor’s `pit` to release an unfinished read. |
 
 ## Chat examples
+
+### Create and edit in Kibana
+
+For dashboards, grant dashboard write access in the target space and read access to the referenced library items and data. For alerting, the rule type and its consumer determine the required feature privileges. The rule needs access to the indices it evaluates. Actions also need access to their connectors. Ask your Elastic administrator to grant these privileges to the identity behind the Kibana credential. A 403 from Kibana identifies a server-side authorization failure. [Kibana alerting APIs](https://www.elastic.co/docs/api/kibana/group/endpoint-alerting)
+
+**Dashboard example.** First ask for `resource: "library"` in the desired space. Use a returned Lens ID to create a dashboard:
+
+```json
+{
+  "operation": "create",
+  "space": "payments",
+  "id": "gateway-overview",
+  "attributes": {"title": "Gateway overview", "description": "Payment operations"},
+  "libraryPanels": [{"type": "lens", "id": "EXISTING-LENS-ID"}]
+}
+```
+
+Read it back with `kibana` using `resource: "dashboard"`, its ID, and the same space. To edit its title, call `manageDashboard` with `operation: "update"`, `id`, `space`, the returned saved object `version`, and `attributes: {"title":"New title"}`. Omitted attributes stay intact. For a panel edit, use valid Kibana `panelsJSON` and carry forward the corresponding references. On a version conflict, fetch the latest object before editing again. Dashboard authoring targets Kibana 9.3.x through the documented legacy saved objects API. [Saved object update API](https://www.elastic.co/docs/api/kibana/operation/operation-put-saved-objects-type-id)
+
+**Rule example.** List `rule_types` in the target space to check available types, authorized consumers and action groups. This index threshold rule checks every minute for more than 10 error logs in five minutes. It starts disabled and has no notification actions.
+
+```json
+{
+  "operation": "create",
+  "space": "payments",
+  "id": "payment-log-errors",
+  "body": {
+    "name": "Payment error log count",
+    "rule_type_id": ".index-threshold",
+    "consumer": "alerts",
+    "enabled": false,
+    "schedule": {"interval": "1m"},
+    "params": {
+      "index": ["logs-*"], "timeField": "@timestamp",
+      "aggType": "count", "groupBy": "all", "thresholdComparator": ">",
+      "threshold": [10], "timeWindowSize": 5, "timeWindowUnit": "m",
+      "filterKuery": "service.name: paymentgateway-api-gateway and log.level: error"
+    },
+    "actions": [], "tags": ["payments"]
+  }
+}
+```
+
+Use `manageRule` with `operation: "enable"` or `"disable"`, the same ID and space to control execution. For `update`, submit the native rule update body, including the schedule, parameters and actions you intend to retain. To deliver notifications, use an existing connector from `resource: "connectors"` and an action group supported by the rule type. Creating a rule defines the condition; Kibana generates alert instances when it evaluates that condition. Providing your own stable ID on create lets you look it up after an interrupted request. [Kibana rule creation API](https://www.elastic.co/docs/api/kibana/operation/operation-post-alerting-rule-id)
+
+### Read and investigate
 
 - “Which indices and data streams match `logs-*`? Show the mapping for `service.name`.”
 - “Group errors by service for the last 30 minutes and show one example message per service.”

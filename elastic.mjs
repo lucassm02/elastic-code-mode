@@ -27,6 +27,7 @@ async function request(service, method, path, body) {
     throw Error('Use HTTPS para conexões remotas.');
   }
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (service === 'KIBANA' && method !== 'GET') headers['kbn-xsrf'] = 'elastic-code-mode';
   const key = setting(service + '_API_KEY');
   const user = setting(service + '_USER');
   const password = setting(service + '_PASSWORD');
@@ -45,7 +46,7 @@ async function request(service, method, path, body) {
     const detail = await res.json().catch(() => ({}));
     throw Error(service + ' HTTP ' + res.status + ' ' + (detail.error?.type || detail.message || ''));
   }
-  return res.json();
+  return res.status === 204 ? null : res.json();
 }
 export const es = (method, path, body) => request('ELASTICSEARCH', method, path, body);
 export {field, durationMs, defaultIndices, setting};
@@ -59,16 +60,31 @@ export function inspect({resource, index = '*'}) {
   if (!routes.has(resource)) throw Error('Recurso de inspeção desconhecido.');
   return es('GET', routes.get(resource));
 }
-export function kibana({resource, space = setting('KIBANA_SPACE') || 'default', id}) {
-  const segment = x => {
-    if (typeof x !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(x)) throw Error('Identificador inválido.');
-    return x;
-  };
-  const prefix = space === 'default' ? '' : '/s/' + segment(space);
+export function segment(x) {
+  if (typeof x !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(x)) throw Error('Invalid resource or space ID.');
+  return x;
+}
+export function spacePath(space = setting('KIBANA_SPACE') || 'default') {
+  return space === 'default' ? '' : '/s/' + segment(space);
+}
+export const kibanaRequest = (space, method, path, body) => request('KIBANA',method,spacePath(space)+path,body);
+export function kibana({resource, space, id, page = 1, perPage = 20}) {
+  const prefix = spacePath(space);
   if (resource === 'status') return request('KIBANA','GET','/api/status');
   if (resource === 'spaces') return request('KIBANA','GET','/api/spaces/space');
   if (resource === 'data_views') return request('KIBANA','GET',prefix + '/api/data_views');
   if (resource === 'data_view') return request('KIBANA','GET',prefix + '/api/data_views/data_view/' + segment(id));
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(perPage) || perPage < 1 || perPage > 100) throw Error('Invalid pagination.');
+  const paging = 'page='+page+'&per_page='+perPage;
+  const routes = new Map([
+    ['dashboards','/api/saved_objects/_find?type=dashboard&fields=title&fields=description&'+paging],
+    ['library','/api/saved_objects/_find?type=lens&type=visualization&type=search&type=map&fields=title&'+paging],
+    ['rules','/api/alerting/rules/_find?'+paging], ['rule_types','/api/alerting/rule_types'],
+    ['connectors','/api/actions/connectors']
+  ]);
+  if (resource === 'dashboard') return kibanaRequest(space,'GET','/api/saved_objects/dashboard/'+segment(id));
+  if (resource === 'rule') return kibanaRequest(space,'GET','/api/alerting/rule/'+segment(id));
+  if (routes.has(resource)) return kibanaRequest(space,'GET',routes.get(resource));
   throw Error('Recurso do Kibana desconhecido.');
 }
 export function search({index, body}) {

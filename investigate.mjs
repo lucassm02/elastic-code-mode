@@ -40,12 +40,11 @@ function markdown(report,o,coverage) {
   lines.push('','## Interpretation','',report.interpretation,'','Suggested next query: '+report.next,'','## Queries and coverage','','```json',JSON.stringify({filters:o,coverage},null,2),'```');
   return lines.join('\n');
 }
-function documentLink(e,view) {
+function documentLink(e,view,space=setting('KIBANA_SPACE')) {
   const url=setting('KIBANA_URL');
   if(!view||!url||!e.index||!e.document)return;
   const base=new URL(url);
   if(!['https:','http:'].includes(base.protocol)||base.username||base.password)return;
-  const space=setting('KIBANA_SPACE');
   return base.href.replace(/\/$/,'')+(space&&space!=='default'?'/s/'+encodeURIComponent(space):'')+'/app/discover#/doc/'+[view,e.index].map(encodeURIComponent).join('/')+'?id='+encodeURIComponent(e.document);
 }
 export async function investigate(input) {
@@ -163,7 +162,7 @@ export async function investigate(input) {
     case 'report': {
       const period=periodDiff(tx,old,o.limit);
       const items=period.operations.flatMap(op=>Object.values(op.examples)).filter(Boolean).slice(0,o.limit);
-      result={since:iso(range.since),until:iso(range.until),period,evidence:items.map(e=>({...e,link:documentLink(e,o.dataViewId)})),
+      result={since:iso(range.since),until:iso(range.until),period,evidence:items.map(e=>({...e,link:documentLink(e,o.dataViewId,o.space)})),
         interpretation:coverage.every(c=>c.complete)?'The comparison covers documents in the selected windows. Check individual traces to confirm a temporal association.':'The query reached its budget. Statistics describe the documents read.',
         next:'Use traceDiff to compare a near-p95 trace with a typical trace.'};
       result.markdown=markdown(result,o,coverage);break;
