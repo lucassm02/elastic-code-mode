@@ -3,6 +3,7 @@ import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
 const calls = [];
 const mock = http.createServer(async (req,res) => {
   let input = '';
@@ -38,7 +39,8 @@ const mock = http.createServer(async (req,res) => {
 mock.listen(0,'127.0.0.1');
 await once(mock,'listening');
 const url = 'http://127.0.0.1:' + mock.address().port;
-const server = spawn(process.execPath,['server.mjs'],{env:{...process.env,ELASTICSEARCH_URL:url,KIBANA_URL:url,ELASTICSEARCH_API_KEY:'mock-es',KIBANA_API_KEY:'mock-kb'}});
+const serverPath = fileURLToPath(new URL('../server.mjs', import.meta.url));
+const server = spawn(process.execPath,[serverPath],{env:{...process.env,ELASTICSEARCH_URL:url,KIBANA_URL:url,ELASTICSEARCH_API_KEY:'mock-es',KIBANA_API_KEY:'mock-kb'}});
 const lines = createInterface({input:server.stdout})[Symbol.asyncIterator]();
 let id = 0;
 async function rpc(method,params) {

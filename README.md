@@ -4,20 +4,20 @@ Investigate Elasticsearch and Kibana logs, traces, latency regressions, and serv
 
 ## Getting started
 
-Clone the repository and run the commands in this guide from the project root.
+Elastic Code Mode runs on Windows and Linux with Node.js 22 or later. Clone the repository and run the setup commands from the project root in PowerShell 7+ on Windows or Bash on Linux.
 
 ```powershell
 git clone https://github.com/lucassm02/elastic-code-mode.git
 cd elastic-code-mode
 ```
 
-1. In PowerShell 7 or later, run `node --version` and verify that Node.js 22 or later is available. The server uses Node.js built-in modules.
+1. Run `node --version` in the environment that will run the MCP server. The server uses Node.js built-in modules.
 2. Keep all the `.mjs` modules together at a stable path. Your MCP client starts the server from its registered location.
 3. Have the Elasticsearch and Kibana base URLs, Kibana space ID, and read credentials ready. Connect to your VPN if the services are internal.
 
 ## Configure the connection
 
-On Windows, create `.elastic-code-mode.json` in your user profile. The server reads it at startup. Use URLs reachable from your machine and include any reverse proxy path prefix.
+Create `.elastic-code-mode.json` in the home directory of the user running the server. On Windows the default path is `%USERPROFILE%\.elastic-code-mode.json`. On Linux it is `$HOME/.elastic-code-mode.json`. A server running inside WSL uses the Linux user's home directory. The server reads the file at startup. Use URLs reachable from that environment and include any reverse proxy path prefix.
 
 ```json
 {
@@ -30,7 +30,15 @@ On Windows, create `.elastic-code-mode.json` in your user profile. The server re
 }
 ```
 
-To edit the file, run `notepad.exe (Join-Path $HOME '.elastic-code-mode.json')`. Save it as UTF-8 JSON with the exact filename and restart the client after changing it. Use the `encoded` API key value supplied by Elastic. The server adds the authentication prefix.
+On Windows, edit the file with `notepad.exe (Join-Path $HOME '.elastic-code-mode.json')`. On Linux, create the file with owner-only permissions before adding credentials, then open it in your editor:
+
+```bash
+touch "$HOME/.elastic-code-mode.json"
+chmod 600 "$HOME/.elastic-code-mode.json"
+vi "$HOME/.elastic-code-mode.json"
+```
+
+Save the file as UTF-8 JSON and restart the client after changing it. Use the `encoded` API key value supplied by Elastic. The server adds the authentication prefix.
 
 The file stores credentials in plain text. Restrict access to your user account. You can also set the properties as environment variables for the MCP process or point `ELASTIC_CODE_MODE_CONFIG` at another file. For basic authentication, replace the relevant API key with `ELASTICSEARCH_USER` and `ELASTICSEARCH_PASSWORD` or `KIBANA_USER` and `KIBANA_PASSWORD`. For a private certificate authority, set `NODE_EXTRA_CA_CERTS` in the Node.js environment before startup.
 
@@ -40,20 +48,38 @@ Grant `read` and `view_index_metadata` on the indices you want to inspect. Clust
 
 From the project root, register the server, check the script path, and open a new Codex chat.
 
+**Windows (PowerShell)**
+
 ```powershell
-codex mcp add elastic-code-mode -- node (Resolve-Path ./server.mjs).Path
+codex mcp add elastic-code-mode -- (Get-Command node.exe).Source (Resolve-Path ./server.mjs).Path
+codex mcp get elastic-code-mode
+```
+
+**Linux (Bash)**
+
+```bash
+codex mcp add elastic-code-mode -- "$(node -p 'process.execPath')" "$PWD/server.mjs"
 codex mcp get elastic-code-mode
 ```
 
 ## Register with Claude Code
 
-Run the following commands from the project root in PowerShell. User scope makes the server available across your local projects. Both clients can use the same credentials file.
+Run the commands for your operating system from the project root. User scope makes the server available across your local projects. Both clients can use the same credentials file when running as the same OS user.
+
+**Windows (PowerShell)**
 
 ```powershell
 claude --version
 $elasticServer = (Resolve-Path ./server.mjs).Path
 $elasticNode = (Get-Command node.exe).Source
 claude mcp add --transport stdio --scope user elastic-code-mode -- $elasticNode $elasticServer
+claude mcp get elastic-code-mode
+```
+
+**Linux (Bash)**
+
+```bash
+claude mcp add --transport stdio --scope user elastic-code-mode -- "$(node -p 'process.execPath')" "$PWD/server.mjs"
 claude mcp get elastic-code-mode
 ```
 
@@ -132,7 +158,7 @@ for await (const { _source } of events({ kind: 'trace', id: process.argv[2] })) 
 console.table(Object.fromEntries(counts));
 ```
 
-To print the three longest spans without the full sequence, run this PowerShell command:
+To print the three longest spans without the full sequence, run this command in PowerShell or Bash:
 
 ```powershell
 node --input-type=module -e "import { analyzeTrace } from './elastic.mjs'; const r = await analyzeTrace({id:process.argv[1],top:3,limit:0}); console.table(r.slowestSpans);" YOUR_TRACE_ID
