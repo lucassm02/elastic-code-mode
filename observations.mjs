@@ -68,7 +68,7 @@ export async function collect(o, filter, range, budget) {
   const clauses = [...filter];
   if (range) clauses.push({range:{'@timestamp':{gte:new Date(range.since).toISOString(),lt:new Date(range.until).toISOString()}}});
   const query = {bool:{filter:clauses}};
-  const coverage = {index,query,selection:'timestamp asc; desempate por _shard_doc',read:0,pages:0,eligible:null,complete:false};
+  const coverage = {index,query,selection:'ascending timestamp with _shard_doc as the tiebreaker',read:0,pages:0,eligible:null,complete:false};
   const rows = [];
   if (!budget.docs || !budget.pages || Date.now() >= budget.deadline) return {rows,coverage};
   const opened = await es('POST','/'+index+'/_pit?keep_alive=2m&ignore_unavailable=true');

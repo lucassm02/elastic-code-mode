@@ -54,7 +54,7 @@ export function waterfall(rows,limit=100) {
     return path;
   });
   return {total:lines.length,timeline:lines.slice(0,limit),longestUncovered:lines.flatMap(l => l.gaps.map(g => ({id:l.id,service:l.service,...g}))).sort((a,b)=>b.durationMs-a.durationMs).slice(0,limit),
-    candidateCriticalChains:paths.slice(0,limit).map(p=>p.slice(0,limit)),criticalMethod:'Último filho contido a terminar em cada nível; esperas e dependências causais precisam de confirmação.',
+    candidateCriticalChains:paths.slice(0,limit).map(p=>p.slice(0,limit)),criticalMethod:'Follows the last contained child to finish at each level. Verify waits and causal dependencies separately.',
     issueCount:issues.length,issues:issues.slice(0,limit)};
 }
 export function diffTraces(left,right,limit) {

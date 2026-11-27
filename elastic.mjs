@@ -2,7 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-// O arquivo fica fora do pacote. Variáveis de ambiente têm precedência.
+// The configuration file lives outside the package. Environment variables take precedence.
 const defaultFile = join(homedir(), '.elastic-code-mode.json');
 const legacyFile = join(homedir(), '.elastic-reader.json');
 const file = process.env.ELASTIC_CODE_MODE_CONFIG || process.env.ELASTIC_READER_CONFIG ||
@@ -113,7 +113,7 @@ export async function tracePage({id, kind = 'trace', index = defaultIndices(), s
 }
 export const closeCursor = ({pit}) => es('DELETE','/_pit',{id:pit});
 
-// Alguns agentes gravam chaves literais com pontos, outros gravam objetos aninhados.
+// Agents can store dotted field names as literal keys or as nested objects.
 function field(source, path) {
   if (source == null || typeof source !== 'object') return undefined;
   if (Object.hasOwn(source, path)) return source[path];

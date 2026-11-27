@@ -30,14 +30,14 @@ function validate(input) {
 }
 function markdown(report,o,coverage) {
   const esc=v=>String(v??'—').replace(/[\r\n|]/g,' ').replace(/[`<>]/g,'');
-  const lines=['# Investigação de '+esc(o.operation||o.service||'APM'),'',
-    'Janela UTC de '+report.since+' até '+report.until+'.','',
-    '| Operação | Volume atual / anterior | p95 atual / anterior (ms) | Falhas atuais / anteriores |',
+  const lines=['# Investigation of '+esc(o.operation||o.service||'APM'),'',
+    'UTC window from '+report.since+' to '+report.until+'.','',
+    '| Operation | Current / previous volume | Current / previous p95 (ms) | Current / previous failures |',
     '| --- | --- | --- | --- |'];
   for(const op of report.period.operations) lines.push('| '+esc(op.operation.join(' / '))+' | '+op.current.count+' / '+op.previous.count+' | '+esc(op.current.p95)+' / '+esc(op.previous.p95)+' | '+op.current.failures+' / '+op.previous.failures+' |');
-  lines.push('','## Evidências','');
-  for(const e of report.evidence)lines.push('- '+esc(e.trace)+' · '+esc(e.index)+' / '+esc(e.document)+(e.link?' · [Abrir documento]('+e.link+')':''));
-  lines.push('','## Interpretação','',report.interpretation,'','Próxima consulta sugerida: '+report.next,'','## Consultas e cobertura','','```json',JSON.stringify({filters:o,coverage},null,2),'```');
+  lines.push('','## Evidence','');
+  for(const e of report.evidence)lines.push('- '+esc(e.trace)+' · '+esc(e.index)+' / '+esc(e.document)+(e.link?' · [Open document]('+e.link+')':''));
+  lines.push('','## Interpretation','',report.interpretation,'','Suggested next query: '+report.next,'','## Queries and coverage','','```json',JSON.stringify({filters:o,coverage},null,2),'```');
   return lines.join('\n');
 }
 function documentLink(e,view) {
@@ -73,7 +73,7 @@ export async function investigate(input) {
     if(o.environment)filters.push(term('service.environment',o.environment));
   }
   if(o.query)filters.push(o.query);
-  const all=await read(filters,bounded,'principal',slices);
+  const all=await read(filters,bounded,'primary',slices);
   const scoped=rows=>rows.filter(e=>(!o.service||e.service===o.service)&&(!o.environment||e.env===o.environment));
   const tx=transactions(all,o);
   const selected= new Set(tx.map(e=>e.trace).filter(Boolean));
@@ -84,7 +84,7 @@ export async function investigate(input) {
     const shift={day:86400000,week:604800000,previous:width}[o.compare||'previous'];
     if(!Number.isFinite(shift))throw Error('compare inválido.');
     priorRange=o.previousSince||o.previousUntil?windowOf({since:o.previousSince||iso(Date.parse(o.previousUntil)-width),until:o.previousUntil||iso(Date.parse(o.previousSince)+width)}):{since:range.since-shift,until:range.until-shift};
-    previous=await read(filters,priorRange,'referência');
+    previous=await read(filters,priorRange,'reference');
   }
   const old=transactions(previous,o);
   let result;
@@ -98,7 +98,7 @@ export async function investigate(input) {
       const windows=[],samples=[];
       for(let i=1;i<=o.weeks;i++){
         const w={since:range.since-i*604800000,until:range.until-i*604800000};
-        windows.push(w);samples.push(transactions(await read(filters,w,'semana -'+i,o.weeks-i+1),o));
+        windows.push(w);samples.push(transactions(await read(filters,w,'week -'+i,o.weeks-i+1),o));
       }
       result={current:stats(tx),...seasonal(samples,windows)};break;
     }
@@ -117,7 +117,7 @@ export async function investigate(input) {
     case 'errorStory': {
       const focus=all.find(e=>o.spanId?e.id===o.spanId:e.failed)||all[0];
       let nearby=[];
-      if(focus?.service&&Number.isFinite(focus.start))nearby=await read([term('service.name',focus.service),{bool:{must_not:[{exists:{field:'trace.id'}}]}}],{since:focus.start-5000,until:focus.start+5001},'proximidade');
+      if(focus?.service&&Number.isFinite(focus.start))nearby=await read([term('service.name',focus.service),{bool:{must_not:[{exists:{field:'trace.id'}}]}}],{since:focus.start-5000,until:focus.start+5001},'nearby');
       result=story(all,o.traceId,[...all,...nearby],o.limit,o.spanId);break;
     }
     case 'errors': {
@@ -147,7 +147,7 @@ export async function investigate(input) {
     }
     case 'business': {
       const ids=values(all,e=>e.trace);
-      const expanded=ids.length?await read([{terms:{'trace.id':ids.slice(0,1000)}}],range,'traces vinculadas'):[];
+      const expanded=ids.length?await read([{terms:{'trace.id':ids.slice(0,1000)}}],range,'linked traces'):[];
       result={field:o.businessField,value:o.businessValue,traceIds:ids,expandedTraceIds:ids.slice(0,1000),matches:all.slice(0,o.limit).map(evidence),timeline:expanded.slice(0,o.limit).map(summary)};break;
     }
     case 'fields': {
@@ -164,8 +164,8 @@ export async function investigate(input) {
       const period=periodDiff(tx,old,o.limit);
       const items=period.operations.flatMap(op=>Object.values(op.examples)).filter(Boolean).slice(0,o.limit);
       result={since:iso(range.since),until:iso(range.until),period,evidence:items.map(e=>({...e,link:documentLink(e,o.dataViewId)})),
-        interpretation:coverage.every(c=>c.complete)?'Comparação dos documentos presentes nas janelas consultadas. Correlação temporal requer confirmação por trace.':'A consulta atingiu o orçamento. As estatísticas descrevem a parcela lida.',
-        next:'Compare uma trace próxima do p95 com uma típica usando traceDiff.'};
+        interpretation:coverage.every(c=>c.complete)?'The comparison covers documents in the selected windows. Check individual traces to confirm a temporal association.':'The query reached its budget. Statistics describe the documents read.',
+        next:'Use traceDiff to compare a near-p95 trace with a typical trace.'};
       result.markdown=markdown(result,o,coverage);break;
     }
   }

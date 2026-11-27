@@ -95,7 +95,7 @@ export function dependencies(rows,o) {
   const observed=journeys.sort((a,b)=>b.services.length-a.services.length);
   const pathGroups=group(observed,p=>JSON.stringify(p.services));
   const routes=[...pathGroups.values()].slice(0,o.limit).map(r=>({...r[0],traces:values(r,e=>e.trace).length}));
-  // Caminhos compostos usam nós com ambiente; nunca recebem um ID de trace como comprovação.
+  // Composed paths use environment-scoped nodes. Only observed paths carry a trace ID as evidence.
   const composed=[];
   let examinedEdges=0;
   if(o.origin&&o.destination) {
@@ -107,7 +107,7 @@ export function dependencies(rows,o) {
         const c=r[0],key=JSON.stringify([c.destinationEnvironment,c.to]);
         if(seen.has(key))continue;
         const next=[...path,c.to];
-        if(c.to===o.destination){if(!pathGroups.has(JSON.stringify(next)))composed.push({services:next,basis:'arestas agregadas'});}
+        if(c.to===o.destination){if(!pathGroups.has(JSON.stringify(next)))composed.push({services:next,basis:'aggregated edges'});}
         else visit(c.destinationEnvironment,c.to,next,new Set([...seen,key]));
       }
     }

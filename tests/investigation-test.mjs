@@ -71,7 +71,7 @@ assert.equal(results.messages.flows[0].queueWaitMs,10);
 assert.equal(results.messages.explicitLinks[0].linkedTrace,'m1');
 assert.ok(results.business.timeline.length>1);
 assert.ok(results.fields[0].types.keyword);
-assert.ok(results.report.markdown.includes('Consultas e cobertura'));
+assert.ok(results.report.markdown.includes('Queries and coverage'));
 assert.ok(results.database.current.length);
 assert.ok(results.repetitions[0].retries.length);
 assert.ok(results.masked.examples.some(e=>e.trace==='slow'));

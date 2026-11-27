@@ -25,7 +25,7 @@ export function repetitions(rows,limit) {
       }
       if(p && (p.failed || field(e.source,'http.request.resend_count')>0) && e.start>=p.end) {
         retries.push({previous:evidence(p),attempt:evidence(e),backoffMs:e.start-p.end,
-          basis:field(e.source,'http.request.resend_count')>0?'resend_count':'falha seguida de operação equivalente',outcome:e.outcome});
+          basis:field(e.source,'http.request.resend_count')>0?'resend_count':'failure followed by an equivalent operation',outcome:e.outcome});
       }
     }
     repeated.push({key:JSON.parse(k),count:r.length,overlapping,occupiedMs,retries:retries.slice(0,limit),retryCount:retries.length,

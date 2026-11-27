@@ -23,7 +23,7 @@ export function errorHistory(rows,previous,limit) {
 }
 export function story(rows,trace,logs,limit,spanId) {
   const r=rows.filter(e=>e.trace===trace);
-  // O timestamp de uma transação é seu início. O resultado final é conhecido no encerramento.
+  // A transaction timestamp marks its start. Its final outcome is known at completion.
   const failureAt=e=>['transaction','span'].includes(e.kind)&&e.duration!==null?e.end:e.start;
   const failureSummary=e=>({...summary(e),observedAt:new Date(failureAt(e)).toISOString(),
     timeBasis:['transaction','span'].includes(e.kind)&&e.duration!==null?'end_from_duration':'event_timestamp'});

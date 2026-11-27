@@ -30,7 +30,7 @@ export function periodDiff(now,prev,limit) {
       excessMs:delta===null?null:n.measured*delta,examples:examples(current),previousExamples:examples(prior)});
   }
   return {current:stats(now),previous:stats(prev),comparableOperations:comparable,mixEffectMs:mixMs,withinOperationEffectMs:withinMs,
-    decomposition:'Contribuições para a média nas operações com duração em ambos os períodos.',
+    decomposition:'Contributions to mean latency for operations with measured durations in both periods.',
     operations:changes.sort((x,y)=>(y.excessMs??-Infinity)-(x.excessMs??-Infinity)).slice(0,limit)};
 }
 export function segmented(rows,key,limit) {
